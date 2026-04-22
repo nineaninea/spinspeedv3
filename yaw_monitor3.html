@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>旋转速度监测</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #0a0a1a; color: #e0e0e0;
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    padding: 16px; overflow-x: hidden;
+  }
+  h1 { font-size: 1.3rem; margin-bottom: 4px; color: #7eb8ff; text-align: center; }
+  .subtitle { font-size: 0.72rem; color: #666; margin-bottom: 14px; text-align: center; }
+
+  .role-panel {
+    width: 100%; max-width: 460px; background: #12122a; border-radius: 14px;
+    padding: 18px; border: 1px solid #1e1e40; margin-bottom: 14px;
+  }
+  .role-panel.hidden { display: none; }
+  .role-title { font-size: 0.8rem; color: #7eb8ff; font-weight: 700; margin-bottom: 12px; text-align: center; }
+  .role-row { display: flex; gap: 10px; margin-bottom: 14px; }
+  .role-btn {
+    flex: 1; padding: 16px 10px; border-radius: 12px; border: 2px solid #1e1e40;
+    background: #0a0a1a; color: #aaa; font-size: 0.9rem; font-weight: 600;
+    cursor: pointer; text-align: center; transition: all 0.2s;
+  }
+  .role-btn.selected { border-color: #4a90d9; color: #7eb8ff; background: #1a2a40; }
+  .role-btn .role-icon { font-size: 1.8rem; display: block; margin-bottom: 6px; }
+  .room-row { display: flex; gap: 10px; align-items: center; }
+  .room-input {
+    flex: 1; padding: 12px; border-radius: 10px; border: 1px solid #333;
+    background: #1a1a35; color: #fff; font-size: 1.1rem; font-weight: 700;
+    text-align: center; letter-spacing: 2px;
+  }
+  .room-go {
+    padding: 12px 24px; border-radius: 10px; border: none;
+    background: linear-gradient(135deg, #4a90d9, #357abd);
+    color: white; font-size: 1rem; font-weight: 600; cursor: pointer;
+  }
+  .room-go:disabled { opacity: 0.4; }
+
+  .conn-bar {
+    width: 100%; max-width: 460px; height: 32px; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.78rem; font-weight: 600; margin-bottom: 14px;
+  }
+  .conn-bar.hidden { display: none; }
+  .conn-bar.waiting { background: #1a1a00; color: #bbbb44; border: 1px solid #333300; }
+  .conn-bar.connected { background: #0a2010; color: #51cf66; border: 1px solid #1a3a20; }
+  .conn-bar.error { background: #2a0a0a; color: #ff6b6b; border: 1px solid #4a1a1a; }
+
+  .controls { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; justify-content: center; }
+  .btn {
+    border: none; padding: 12px 24px; border-radius: 12px; font-size: 0.95rem;
+    font-weight: 600; cursor: pointer; color: white; transition: transform 0.15s, opacity 0.2s;
+  }
+  .btn:active { transform: scale(0.96); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-perm { background: linear-gradient(135deg, #4a90d9, #357abd); }
+  .btn-stop { background: linear-gradient(135deg, #ff6b6b, #e03131); }
+  .btn-reset { background: linear-gradient(135deg, #868e96, #495057); }
+  .btn-lock { background: linear-gradient(135deg, #333, #111); border: 1px solid #444; }
+
+  .chart-section { width: 100%; max-width: 460px; margin-bottom: 14px; }
+  .chart-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .chart-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .chart-title { font-size: 0.8rem; font-weight: 700; }
+  .chart-value { margin-left: auto; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .chart-container {
+    width: 100%; height: 200px;
+    background: #0d0d24; border-radius: 14px; border: 1px solid #1e1e40;
+    position: relative; overflow: hidden;
+  }
+  canvas { width: 100%; height: 100%; display: block; }
+
+  .info-row {
+    width: 100%; max-width: 460px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px;
+  }
+  .info-card {
+    background: #12122a; border-radius: 10px; padding: 10px;
+    border: 1px solid #1e1e40; text-align: center;
+  }
+  .info-label { font-size: 0.6rem; color: #8888aa; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px; }
+  .info-value { font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; color: #ccc; }
+  .info-value.sm { font-size: 0.9rem; color: #999; }
+
+  #status { font-size: 0.78rem; color: #888; text-align: center; margin-top: 4px; max-width: 460px; line-height: 1.4; }
+
+  .sensor-panel.hidden { display: none; }
+  #chartsPanel.hidden { display: none; }
+
+  /* Lock screen overlay */
+  .lock-overlay {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: #000; z-index: 200;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
+  }
+  .lock-overlay.hidden { display: none; }
+  .lock-countdown {
+    font-size: 2.5rem; font-weight: 900; color: #333;
+    font-variant-numeric: tabular-nums; margin-bottom: 20px;
+  }
+  .lock-hint {
+    font-size: 0.7rem; color: #222; margin-top: 16px;
+  }
+  .lock-x {
+    width: 70px; height: 70px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 2rem; font-weight: 900; color: #ff6b6b;
+    border: 2px solid #ff6b6b;
+    position: relative;
+    -webkit-user-select: none; user-select: none;
+  }
+  .lock-x-progress {
+    position: absolute; top: -4px; left: -4px;
+    width: 78px; height: 78px;
+  }
+  .lock-x-progress circle {
+    fill: none; stroke-width: 3;
+    stroke-linecap: round;
+    transform: rotate(-90deg);
+    transform-origin: center;
+  }
+
+  .cal-overlay {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.92); display: flex; flex-direction: column;
+    justify-content: center; align-items: center; z-index: 100; padding: 30px;
+  }
+  .cal-overlay.hidden { display: none; }
+  .cal-icon { font-size: 3rem; margin-bottom: 16px; }
+  .cal-title { color: #fcc419; font-size: 1.2rem; font-weight: 700; margin-bottom: 8px; }
+  .cal-desc { color: #888; font-size: 0.9rem; text-align: center; line-height: 1.6; margin-bottom: 20px; max-width: 320px; }
+  .cal-desc em { color: #fcc419; font-style: normal; font-weight: 600; }
+  .cal-bar { width: 200px; height: 8px; background: #222; border-radius: 4px; overflow: hidden; margin-bottom: 10px; }
+  .cal-fill { height: 100%; background: #fcc419; border-radius: 4px; transition: width 0.1s; width: 0%; }
+  .cal-status { color: #aaa; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+
+<h1>⛸️ 旋转速度监测</h1>
+<div class="subtitle">陀螺仪姿态跟踪 · P2P 实时传输</div>
+
+<!-- Role Selection -->
+<div class="role-panel" id="rolePanel">
+  <div class="role-title">选择模式</div>
+  <div class="role-row">
+    <div class="role-btn" id="roleSender" onclick="selectRole('sender')">
+      <span class="role-icon">📱</span>
+      发送端<br><small style="color:#666">绑在运动员身上</small>
+    </div>
+    <div class="role-btn" id="roleReceiver" onclick="selectRole('receiver')">
+      <span class="role-icon">👀</span>
+      接收端<br><small style="color:#666">教练手上看数据</small>
+    </div>
+  </div>
+  <div class="room-row">
+    <input class="room-input" id="roomInput" placeholder="输入房间号" maxlength="20">
+    <button class="room-go" id="roomGo" onclick="connect()" disabled>连接</button>
+  </div>
+</div>
+
+<div class="conn-bar hidden" id="connBar">--</div>
+
+<!-- Sender controls -->
+<div class="sensor-panel hidden" id="sensorPanel">
+  <div class="controls">
+    <button class="btn btn-perm" id="permBtn" onclick="requestPermission()">授权传感器</button>
+    <button class="btn btn-lock" id="lockBtn" onclick="enterLockMode()" style="display:none;">🔒 防误触锁定</button>
+    <button class="btn btn-stop" id="stopBtn" onclick="stopSession()" style="display:none;">⏹ 停止</button>
+    <button class="btn btn-reset" id="resetBtn" onclick="recalibrate()" style="display:none;">↻ 重新校准</button>
+  </div>
+</div>
+
+<!-- Charts -->
+<div id="chartsPanel" class="hidden">
+  <div class="chart-section">
+    <div class="chart-header">
+      <div class="chart-dot" style="background:#7eb8ff;"></div>
+      <div class="chart-title" style="color:#7eb8ff;">角速度 (°/s)</div>
+      <div class="chart-value" style="color:#7eb8ff;" id="valRate">0.0</div>
+    </div>
+    <div class="chart-container"><canvas id="chartRate"></canvas></div>
+  </div>
+  <div class="chart-section">
+    <div class="chart-header">
+      <div class="chart-dot" style="background:#ff6b6b;"></div>
+      <div class="chart-title" style="color:#ff6b6b;">角加速度 (°/s²)</div>
+      <div class="chart-value" style="color:#ff6b6b;" id="valAccel">0.0</div>
+    </div>
+    <div class="chart-container"><canvas id="chartAccel"></canvas></div>
+  </div>
+  <div class="info-row">
+    <div class="info-card">
+      <div class="info-label">峰值角速度 (°/s)</div>
+      <div class="info-value" id="peakRate">0.0</div>
+    </div>
+    <div class="info-card">
+      <div class="info-label">峰值角加速度 (°/s²)</div>
+      <div class="info-value" id="peakAccel">0.0</div>
+    </div>
+    <div class="info-card">
+      <div class="info-label">总圈数</div>
+      <div class="info-value" id="totalRevs">0.00</div>
+    </div>
+    <div class="info-card">
+      <div class="info-label">|g| 校验</div>
+      <div class="info-value sm" id="gCheck">--</div>
+    </div>
+  </div>
+</div>
+
+<div id="status">请选择模式并输入房间号</div>
+
+<!-- Lock Screen -->
+<div class="lock-overlay hidden" id="lockOverlay">
+  <div class="lock-countdown" id="lockCountdown">3:00</div>
+  <div class="lock-x" id="lockX"
+    ontouchstart="lockTouchStart(event)" ontouchend="lockTouchEnd(event)" ontouchcancel="lockTouchEnd(event)">
+    ✕
+    <svg class="lock-x-progress" viewBox="0 0 78 78">
+      <circle cx="39" cy="39" r="36" stroke="#333" />
+      <circle cx="39" cy="39" r="36" stroke="#ff6b6b" id="lockProgress"
+        stroke-dasharray="226.2" stroke-dashoffset="226.2" />
+    </svg>
+  </div>
+  <div class="lock-hint" id="lockHint">长按 ✕ 3秒解锁</div>
+</div>
+
+<!-- Calibration -->
+<div class="cal-overlay hidden" id="calOverlay">
+  <div class="cal-icon">📐</div>
+  <div class="cal-title">重力方向校准</div>
+  <div class="cal-desc">
+    请将手机<em>固定好</em>后，保持静止 3 秒。<br><br>
+    手机可以任意朝向，只要不动即可。
+  </div>
+  <div class="cal-bar"><div class="cal-fill" id="calFill"></div></div>
+  <div class="cal-status" id="calStatus">正在采集...</div>
+</div>
+
+<script>
+// ============ CONFIG ============
+const CAL_DURATION = 3000;
+const CAL_MIN_SAMPLES = 50;
+const SAMPLE_INTERVAL = 50;
+const CHART_SECONDS = 15;
+const GRAV_LP = 0.97;
+const DEG2RAD = Math.PI / 180;
+const SEND_INTERVAL = 100;
+const AUTO_STOP_SEC = 180; // 3 minutes
+const UNLOCK_HOLD_SEC = 3;
+
+// ============ LOCK MODE ============
+let lockActive = false;
+let lockTimer = null;       // countdown timer
+let lockRemaining = AUTO_STOP_SEC;
+let lockTouchTimer = null;  // long-press timer
+let lockTouchStart_ts = 0;
+let lockProgressRAF = null;
+
+function enterLockMode() {
+  lockActive = true;
+  lockRemaining = AUTO_STOP_SEC;
+  document.getElementById('lockOverlay').classList.remove('hidden');
+  updateLockCountdown();
+  lockTimer = setInterval(() => {
+    lockRemaining--;
+    updateLockCountdown();
+    if (lockRemaining <= 0) {
+      exitLockMode();
+      stopSession();
+    }
+  }, 1000);
+
+  // Block all touch on the overlay except the X button
+  document.getElementById('lockOverlay').addEventListener('touchmove', preventTouch, { passive: false });
+}
+
+function exitLockMode() {
+  lockActive = false;
+  document.getElementById('lockOverlay').classList.add('hidden');
+  if (lockTimer) { clearInterval(lockTimer); lockTimer = null; }
+  cancelLockProgress();
+}
+
+function updateLockCountdown() {
+  const m = Math.floor(lockRemaining / 60);
+  const s = lockRemaining % 60;
+  document.getElementById('lockCountdown').textContent =
+    m + ':' + s.toString().padStart(2, '0');
+}
+
+function preventTouch(e) { e.preventDefault(); }
+
+function lockTouchStart(e) {
+  e.stopPropagation();
+  lockTouchStart_ts = Date.now();
+  // Start progress animation
+  startLockProgress();
+  lockTouchTimer = setTimeout(() => {
+    // 3 seconds held → unlock
+    cancelLockProgress();
+    exitLockMode();
+  }, UNLOCK_HOLD_SEC * 1000);
+}
+
+function lockTouchEnd(e) {
+  e.stopPropagation();
+  if (lockTouchTimer) { clearTimeout(lockTouchTimer); lockTouchTimer = null; }
+  cancelLockProgress();
+}
+
+function startLockProgress() {
+  const circle = document.getElementById('lockProgress');
+  const circumference = 226.2;
+  const startTime = Date.now();
+  const duration = UNLOCK_HOLD_SEC * 1000;
+
+  function animate() {
+    const elapsed = Date.now() - startTime;
+    const progress = Math.min(elapsed / duration, 1);
+    circle.style.strokeDashoffset = circumference * (1 - progress);
+    document.getElementById('lockHint').textContent =
+      progress < 1 ? `松开取消... ${(UNLOCK_HOLD_SEC - elapsed/1000).toFixed(1)}s` : '已解锁！';
+    if (progress < 1) lockProgressRAF = requestAnimationFrame(animate);
+  }
+  lockProgressRAF = requestAnimationFrame(animate);
+}
+
+function cancelLockProgress() {
+  if (lockProgressRAF) { cancelAnimationFrame(lockProgressRAF); lockProgressRAF = null; }
+  document.getElementById('lockProgress').style.strokeDashoffset = '226.2';
+  document.getElementById('lockHint').textContent = '长按 ✕ 3秒解锁';
+}
+
+// ============ ROLE & PEER ============
+let role = null;
+let peer = null;
+let conn = null;
+let sendTimer = null;
+
+function selectRole(r) {
+  role = r;
+  document.getElementById('roleSender').classList.toggle('selected', r === 'sender');
+  document.getElementById('roleReceiver').classList.toggle('selected', r === 'receiver');
+  document.getElementById('roomGo').disabled = !document.getElementById('roomInput').value.trim();
+}
+document.getElementById('roomInput').addEventListener('input', () => {
+  document.getElementById('roomGo').disabled = !role || !document.getElementById('roomInput').value.trim();
+});
+
+function connect() {
+  const room = document.getElementById('roomInput').value.trim();
+  if (!room || !role) return;
+  document.getElementById('rolePanel').classList.add('hidden');
+  const bar = document.getElementById('connBar');
+  bar.classList.remove('hidden');
+  bar.className = 'conn-bar waiting';
+  bar.textContent = '⏳ 正在连接...';
+
+  if (role === 'sender') {
+    peer = new Peer('yaw-' + room + '-sender');
+    peer.on('open', () => {
+      bar.textContent = '⏳ 等待接收端... (房间: ' + room + ')';
+      document.getElementById('sensorPanel').classList.remove('hidden');
+      document.getElementById('chartsPanel').classList.remove('hidden');
+      document.getElementById('status').textContent = '发送端就绪。请先授权传感器。';
+      resizeCanvas();
+    });
+    peer.on('connection', (c) => {
+      conn = c;
+      conn.on('open', () => {
+        bar.className = 'conn-bar connected';
+        bar.textContent = '✅ 已连接接收端 (房间: ' + room + ')';
+        startSendLoop();
+      });
+      conn.on('close', () => {
+        bar.className = 'conn-bar waiting'; bar.textContent = '⚠️ 接收端断开';
+        stopSendLoop(); conn = null;
+      });
+    });
+    peer.on('error', (err) => {
+      bar.className = 'conn-bar error';
+      bar.textContent = '❌ ' + err.type;
+    });
+  } else {
+    peer = new Peer();
+    peer.on('open', () => {
+      bar.textContent = '⏳ 正在连接发送端... (房间: ' + room + ')';
+      conn = peer.connect('yaw-' + room + '-sender', { reliable: true });
+      conn.on('open', () => {
+        bar.className = 'conn-bar connected';
+        bar.textContent = '✅ 已连接发送端 (房间: ' + room + ')';
+        document.getElementById('chartsPanel').classList.remove('hidden');
+        document.getElementById('status').textContent = '接收端就绪，等待数据...';
+        resizeCanvas();
+        recvChartStart = performance.now();
+        // Receiver keeps screen on
+        requestWakeLock();
+      });
+      conn.on('data', handleReceivedData);
+      conn.on('close', () => {
+        bar.className = 'conn-bar waiting'; bar.textContent = '⚠️ 发送端断开';
+      });
+    });
+    peer.on('error', (err) => {
+      bar.className = 'conn-bar error';
+      bar.textContent = err.type === 'peer-unavailable'
+        ? '❌ 找不到发送端，请确认房间号' : '❌ ' + err.type;
+    });
+  }
+}
+
+function startSendLoop() {
+  if (sendTimer) return;
+  sendTimer = setInterval(() => {
+    if (conn && conn.open) {
+      conn.send({
+        r: yawRateSmooth, a: yawAccelSmooth, ang: yawAngle,
+        pr: peakRate, pa: peakAccel,
+        g: Math.sqrt(gravX*gravX+gravY*gravY+gravZ*gravZ)
+      });
+    }
+  }, SEND_INTERVAL);
+}
+function stopSendLoop() { if (sendTimer) { clearInterval(sendTimer); sendTimer = null; } }
+
+// Receiver
+let recvChartStart = 0;
+function handleReceivedData(d) {
+  yawRateSmooth = d.r; yawAccelSmooth = d.a; yawAngle = d.ang;
+  peakRate = d.pr; peakAccel = d.pa;
+
+  const t = (performance.now() - recvChartStart) / 1000;
+  dataRate.push({ t, v: d.r }); dataAccel.push({ t, v: d.a });
+  const mx = Math.ceil(CHART_SECONDS / (SEND_INTERVAL / 1000)) + 20;
+  if (dataRate.length > mx) dataRate.shift();
+  if (dataAccel.length > mx) dataAccel.shift();
+
+  document.getElementById('valRate').textContent = d.r.toFixed(1);
+  document.getElementById('valAccel').textContent = d.a.toFixed(0);
+  document.getElementById('peakRate').textContent = d.pr.toFixed(1);
+  document.getElementById('peakAccel').textContent = d.pa.toFixed(0);
+  document.getElementById('totalRevs').textContent = (Math.abs(d.ang)/360).toFixed(2);
+  document.getElementById('gCheck').textContent = d.g.toFixed(2);
+
+  drawChart(ctxRate, cvRate, dataRate, '#7eb8ff', '°/s');
+  drawChart(ctxAccel, cvAccel, dataAccel, '#ff6b6b', '°/s²');
+}
+
+// ============ WAKE LOCK ============
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    }
+  } catch (e) {}
+}
+function releaseWakeLock() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (running || role === 'receiver')) requestWakeLock();
+});
+
+// ============ QUATERNION ============
+function qMul(a,b) {
+  return [a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],
+    a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],
+    a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],
+    a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]];
+}
+function qNorm(q) {
+  const l=Math.sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]);
+  return l<1e-10?[1,0,0,0]:[q[0]/l,q[1]/l,q[2]/l,q[3]/l];
+}
+function qConj(q) { return [q[0],-q[1],-q[2],-q[3]]; }
+function qRotV(q,v) {
+  const r=qMul(qMul(q,[0,v[0],v[1],v[2]]),qConj(q));
+  return [r[1],r[2],r[3]];
+}
+
+// ============ SENSOR STATE ============
+let permissionGranted = false;
+let calibrated = false;
+let calibrating = false;
+let running = false;
+
+let calStartTime=0, calAccelSamples=[];
+let gDevX0=0,gDevY0=0,gDevZ0=1;
+let gDevX=0,gDevY=0,gDevZ=1;
+let attQ=[1,0,0,0];
+let gravX=0,gravY=0,gravZ=9.8,gravInited=false;
+let yawAngle=0,yawRate=0,yawRateSmooth=0;
+let yawAccel=0,yawAccelSmooth=0,prevYawRate=0;
+let lastMotionTime=null,peakRate=0,peakAccel=0;
+let dataRate=[],dataAccel=[];
+let chartStartTime=0,sampleTimer=null;
+
+const cvRate=document.getElementById('chartRate');
+const ctxRate=cvRate.getContext('2d');
+const cvAccel=document.getElementById('chartAccel');
+const ctxAccel=cvAccel.getContext('2d');
+const dpr=window.devicePixelRatio||1;
+
+function resizeCanvas() {
+  [cvRate,cvAccel].forEach(cv=>{
+    const r=cv.parentElement.getBoundingClientRect();
+    cv.width=r.width*dpr; cv.height=r.height*dpr;
+    cv.getContext('2d').setTransform(dpr,0,0,dpr,0,0);
+  });
+  drawChart(ctxRate,cvRate,dataRate,'#7eb8ff','°/s');
+  drawChart(ctxAccel,cvAccel,dataAccel,'#ff6b6b','°/s²');
+}
+window.addEventListener('resize',resizeCanvas);
+
+// ============ SENSOR ============
+function handleMotion(e) {
+  const now=performance.now();
+  const agx=e.accelerationIncludingGravity?.x||0;
+  const agy=e.accelerationIncludingGravity?.y||0;
+  const agz=e.accelerationIncludingGravity?.z||0;
+  if(!gravInited){gravX=agx;gravY=agy;gravZ=agz;gravInited=true;}
+  else{gravX=GRAV_LP*gravX+(1-GRAV_LP)*agx;gravY=GRAV_LP*gravY+(1-GRAV_LP)*agy;gravZ=GRAV_LP*gravZ+(1-GRAV_LP)*agz;}
+  const gMag=Math.sqrt(gravX*gravX+gravY*gravY+gravZ*gravZ);
+  document.getElementById('gCheck').textContent=gMag.toFixed(2);
+
+  if(calibrating){
+    calAccelSamples.push({x:agx,y:agy,z:agz});
+    const p=Math.min((now-calStartTime)/CAL_DURATION*100,100);
+    document.getElementById('calFill').style.width=p+'%';
+    document.getElementById('calStatus').textContent=`正在采集... ${calAccelSamples.length} 个样本`;
+    if(now-calStartTime>=CAL_DURATION) finishCalibration();
+    return;
+  }
+  if(!calibrated||!running) return;
+
+  const rr=e.rotationRate; if(!rr) return;
+  if(lastMotionTime===null){lastMotionTime=now;return;}
+  const dt=(now-lastMotionTime)/1000;
+  lastMotionTime=now;
+  if(dt<=0||dt>0.5)return;
+
+  const wxR=(rr.alpha||0)*DEG2RAD,wyR=(rr.beta||0)*DEG2RAD,wzR=(rr.gamma||0)*DEG2RAD;
+  const wM=Math.sqrt(wxR*wxR+wyR*wyR+wzR*wzR);
+  if(wM>1e-8){const ha=wM*dt/2,s=Math.sin(ha)/wM;attQ=qNorm(qMul(attQ,[Math.cos(ha),wxR*s,wyR*s,wzR*s]));}
+
+  const gN=qRotV(qConj(attQ),[gDevX0,gDevY0,gDevZ0]);
+  gDevX=gN[0];gDevY=gN[1];gDevZ=gN[2];
+  const gL=Math.sqrt(gDevX*gDevX+gDevY*gDevY+gDevZ*gDevZ);
+  if(gL>0.01){gDevX/=gL;gDevY/=gL;gDevZ/=gL;}
+
+  const wxD=rr.alpha||0,wyD=rr.beta||0,wzD=rr.gamma||0;
+  const raw=wxD*gDevX+wyD*gDevY+wzD*gDevZ;
+  yawRateSmooth=yawRateSmooth*0.7+raw*0.3;
+  yawAngle+=raw*dt;
+  const rawA=(raw-prevYawRate)/dt;
+  yawAccelSmooth=yawAccelSmooth*0.7+rawA*0.3;
+  prevYawRate=raw;
+  if(Math.abs(yawRateSmooth)>peakRate) peakRate=Math.abs(yawRateSmooth);
+  if(Math.abs(yawAccelSmooth)>peakAccel) peakAccel=Math.abs(yawAccelSmooth);
+
+  if(!lockActive){
+    document.getElementById('valRate').textContent=yawRateSmooth.toFixed(1);
+    document.getElementById('valAccel').textContent=yawAccelSmooth.toFixed(0);
+    document.getElementById('peakRate').textContent=peakRate.toFixed(1);
+    document.getElementById('peakAccel').textContent=peakAccel.toFixed(0);
+    document.getElementById('totalRevs').textContent=(Math.abs(yawAngle)/360).toFixed(2);
+  }
+}
+
+// ============ CHART ============
+function startSampling(){
+  chartStartTime=performance.now();
+  dataRate=[];dataAccel=[];
+  sampleTimer=setInterval(()=>{
+    const t=(performance.now()-chartStartTime)/1000;
+    dataRate.push({t,v:yawRateSmooth});dataAccel.push({t,v:yawAccelSmooth});
+    const mx=Math.ceil(CHART_SECONDS/(SAMPLE_INTERVAL/1000))+20;
+    if(dataRate.length>mx) dataRate.shift();
+    if(dataAccel.length>mx) dataAccel.shift();
+    if(!lockActive){
+      drawChart(ctxRate,cvRate,dataRate,'#7eb8ff','°/s');
+      drawChart(ctxAccel,cvAccel,dataAccel,'#ff6b6b','°/s²');
+    }
+  },SAMPLE_INTERVAL);
+  requestWakeLock();
+}
+function stopSampling(){if(sampleTimer){clearInterval(sampleTimer);sampleTimer=null;}releaseWakeLock();}
+
+function drawChart(ctx,canvas,data,color,unit){
+  const w=canvas.width/dpr,h=canvas.height/dpr;
+  const pad={top:14,right:12,bottom:26,left:48};
+  const cw=w-pad.left-pad.right,ch=h-pad.top-pad.bottom;
+  ctx.clearRect(0,0,w,h);
+
+  let maxAbs=5;
+  for(const d of data){const a=Math.abs(d.v);if(a>maxAbs)maxAbs=a;}
+  const yRange=Math.max(5,Math.ceil(maxAbs*1.15));
+  const now=data.length>0?data[data.length-1].t:0;
+  const tMin=now-CHART_SECONDS,tMax=now;
+  function xP(t){return pad.left+((t-tMin)/(tMax-tMin))*cw;}
+  function yP(v){return pad.top+ch/2-(v/yRange)*(ch/2);}
+
+  ctx.fillStyle='#0a0a18';ctx.fillRect(pad.left,pad.top,cw,ch);
+
+  const minPx=40,maxL=Math.floor(ch/minPx),rawS=(yRange*2)/Math.max(maxL,1);
+  const nice=[1,2,5,10,15,20,25,30,50,100,150,200,300,500,1000,2000,5000,10000];
+  let yStep=nice[nice.length-1];
+  for(const ns of nice){if(ns>=rawS){yStep=ns;break;}}
+
+  ctx.strokeStyle='rgba(255,255,255,0.06)';ctx.lineWidth=0.5;
+  for(let a=-yRange;a<=yRange;a+=yStep){const y=yP(a);if(y<pad.top||y>pad.top+ch)continue;ctx.beginPath();ctx.moveTo(pad.left,y);ctx.lineTo(pad.left+cw,y);ctx.stroke();}
+  ctx.strokeStyle='rgba(255,255,255,0.15)';ctx.lineWidth=1;ctx.setLineDash([4,4]);
+  const zeroY=yP(0);ctx.beginPath();ctx.moveTo(pad.left,zeroY);ctx.lineTo(pad.left+cw,zeroY);ctx.stroke();ctx.setLineDash([]);
+  ctx.strokeStyle='rgba(255,255,255,0.06)';ctx.lineWidth=0.5;
+  const tStep=CHART_SECONDS<=5?1:CHART_SECONDS<=15?2:5;
+  const firstT=Math.ceil(tMin/tStep)*tStep;
+  for(let t=firstT;t<=tMax;t+=tStep){const x=xP(t);if(x<pad.left||x>pad.left+cw)continue;ctx.beginPath();ctx.moveTo(x,pad.top);ctx.lineTo(x,pad.top+ch);ctx.stroke();}
+
+  ctx.fillStyle='#555';ctx.font='9px -apple-system,sans-serif';ctx.textAlign='right';ctx.textBaseline='middle';
+  for(let a=-yRange;a<=yRange;a+=yStep){const y=yP(a);if(y<pad.top+5||y>pad.top+ch-5)continue;ctx.fillText(a.toFixed(0),pad.left-5,y);}
+  ctx.textAlign='center';ctx.textBaseline='top';
+  for(let t=firstT;t<=tMax;t+=tStep){const x=xP(t);if(x<pad.left+10||x>pad.left+cw-10)continue;ctx.fillText(t.toFixed(0)+'s',x,pad.top+ch+4);}
+  ctx.fillStyle='#444';ctx.font='8px -apple-system,sans-serif';ctx.textAlign='center';
+  ctx.fillText('时间 (秒)',pad.left+cw/2,h-2);
+  ctx.save();ctx.translate(8,pad.top+ch/2);ctx.rotate(-Math.PI/2);ctx.fillText(unit,0,0);ctx.restore();
+
+  if(data.length<2)return;
+  ctx.save();ctx.beginPath();ctx.rect(pad.left,pad.top,cw,ch);ctx.clip();
+
+  ctx.beginPath();let s=false;
+  for(const d of data){if(d.t<tMin)continue;const x=xP(d.t),y=yP(d.v);if(!s){ctx.moveTo(x,zeroY);ctx.lineTo(x,y);s=true;}else ctx.lineTo(x,y);}
+  if(s){ctx.lineTo(xP(data[data.length-1].t),zeroY);ctx.closePath();ctx.fillStyle=color+'0f';ctx.fill();}
+  ctx.beginPath();s=false;
+  for(const d of data){if(d.t<tMin)continue;const x=xP(d.t),y=yP(d.v);if(!s){ctx.moveTo(x,y);s=true;}else ctx.lineTo(x,y);}
+  ctx.strokeStyle=color;ctx.lineWidth=2;ctx.lineJoin='round';ctx.stroke();
+
+  const last=data[data.length-1];const lx=xP(last.t),ly=yP(last.v);
+  const glow=ctx.createRadialGradient(lx,ly,0,lx,ly,10);
+  glow.addColorStop(0,color+'66');glow.addColorStop(1,color+'00');
+  ctx.fillStyle=glow;ctx.beginPath();ctx.arc(lx,ly,10,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=color;ctx.beginPath();ctx.arc(lx,ly,3.5,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#bbb';ctx.font='bold 10px -apple-system,sans-serif';ctx.textAlign='left';ctx.textBaseline='bottom';
+  ctx.fillText(last.v.toFixed(1),lx+8,ly-4);
+
+  ctx.restore();
+  ctx.strokeStyle='#1e1e40';ctx.lineWidth=1;ctx.strokeRect(pad.left,pad.top,cw,ch);
+}
+
+// ============ CALIBRATION ============
+function startCalibration(){
+  calibrating=true;calStartTime=performance.now();calAccelSamples=[];
+  document.getElementById('calOverlay').classList.remove('hidden');
+  document.getElementById('calFill').style.width='0%';
+}
+function finishCalibration(){
+  calibrating=false;document.getElementById('calOverlay').classList.add('hidden');
+  if(calAccelSamples.length<CAL_MIN_SAMPLES){document.getElementById('status').textContent='❌ 采样不足';return;}
+  let sx=0,sy=0,sz=0;
+  for(const s of calAccelSamples){sx+=s.x;sy+=s.y;sz+=s.z;}
+  const n=calAccelSamples.length,ax=sx/n,ay=sy/n,az=sz/n;
+  const mag=Math.sqrt(ax*ax+ay*ay+az*az);
+  if(mag<5){document.getElementById('status').textContent='❌ 重力值异常';return;}
+
+  gDevX0=ax/mag;gDevY0=ay/mag;gDevZ0=az/mag;
+  gDevX=gDevX0;gDevY=gDevY0;gDevZ=gDevZ0;attQ=[1,0,0,0];
+  yawAngle=0;yawRateSmooth=0;yawAccelSmooth=0;prevYawRate=0;
+  lastMotionTime=null;peakRate=0;peakAccel=0;
+  calibrated=true;running=true;
+
+  document.getElementById('stopBtn').style.display='';
+  document.getElementById('lockBtn').style.display='';
+  document.getElementById('resetBtn').style.display='none';
+  document.getElementById('status').textContent='✅ 校准完成！可点击🔒锁定屏幕后放入口袋。';
+  startSampling();
+}
+
+function stopSession(){
+  running=false;stopSampling();stopSendLoop();
+  if(lockActive) exitLockMode();
+  document.getElementById('stopBtn').style.display='none';
+  document.getElementById('lockBtn').style.display='none';
+  document.getElementById('resetBtn').style.display='';
+  // Refresh charts with final data
+  drawChart(ctxRate,cvRate,dataRate,'#7eb8ff','°/s');
+  drawChart(ctxAccel,cvAccel,dataAccel,'#ff6b6b','°/s²');
+  document.getElementById('valRate').textContent=yawRateSmooth.toFixed(1);
+  document.getElementById('valAccel').textContent=yawAccelSmooth.toFixed(0);
+  document.getElementById('peakRate').textContent=peakRate.toFixed(1);
+  document.getElementById('peakAccel').textContent=peakAccel.toFixed(0);
+  document.getElementById('totalRevs').textContent=(Math.abs(yawAngle)/360).toFixed(2);
+  document.getElementById('status').textContent=
+    `⏹ 已停止。峰值 ${peakRate.toFixed(1)}°/s，总圈数 ${(Math.abs(yawAngle)/360).toFixed(2)}`;
+}
+
+function recalibrate(){
+  stopSampling();stopSendLoop();calibrated=false;running=false;
+  if(lockActive) exitLockMode();
+  attQ=[1,0,0,0];yawAngle=0;yawRateSmooth=0;yawAccelSmooth=0;
+  prevYawRate=0;lastMotionTime=null;peakRate=0;peakAccel=0;
+  dataRate=[];dataAccel=[];
+  document.getElementById('valRate').textContent='0.0';
+  document.getElementById('valAccel').textContent='0.0';
+  document.getElementById('peakRate').textContent='0.0';
+  document.getElementById('peakAccel').textContent='0.0';
+  document.getElementById('totalRevs').textContent='0.00';
+  document.getElementById('stopBtn').style.display='none';
+  document.getElementById('lockBtn').style.display='none';
+  document.getElementById('resetBtn').style.display='none';
+  drawChart(ctxRate,cvRate,dataRate,'#7eb8ff','°/s');
+  drawChart(ctxAccel,cvAccel,dataAccel,'#ff6b6b','°/s²');
+  startCalibration();
+}
+
+// ============ PERMISSION ============
+function requestPermission(){
+  if(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function'){
+    DeviceMotionEvent.requestPermission().then(s=>{
+      if(s==='granted')onPermGranted();
+      else document.getElementById('status').textContent='❌ 权限被拒绝';
+    }).catch(e=>{document.getElementById('status').textContent='❌ '+e.message;});
+  } else onPermGranted();
+}
+function onPermGranted(){
+  permissionGranted=true;
+  window.addEventListener('devicemotion',handleMotion,true);
+  document.getElementById('permBtn').disabled=true;
+  document.getElementById('permBtn').textContent='✅ 已授权';
+  startCalibration();
+}
+
+resizeCanvas();
+</script>
+</body>
+</html>
